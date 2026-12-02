@@ -38,8 +38,8 @@ START_URL = (
 )
 INSTITUTION_VALUE = "UMNTC"      # Twin Cities/Rochester
 SUBJECT = "PHYS"
-COURSE_NUMBER = "1301W"
-TERM_VALUE = "1269"              # Fall 2026 - SEE WARNING ABOVE, update each semester
+COURSE_NUMBER = "1302W"
+TERM_VALUE = "1273"              # Spring 2027 - SEE WARNING ABOVE, update each semester
 # ------------------------------------------------------------------------
 
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state.json"))
@@ -230,8 +230,8 @@ def save_state(sections: list[dict]) -> None:
 FIELDS_TO_COMPARE = ["section_number", "component", "days_times", "room", "instructor", "meeting_dates", "status"]
 
 # Only these trigger @everyone; other changes still get posted, just quietly.
-PRIORITY_COMPONENT = "LAB"
-PRIORITY_NUMBERS= ["421","531"]
+PRIORITY_COMPONENT = "LEC"
+PRIORITY_NUMBERS= ["100","200","300"]
 
 
 def _is_priority(section: dict) -> bool:
