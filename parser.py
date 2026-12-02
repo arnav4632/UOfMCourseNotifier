@@ -1,26 +1,11 @@
-"""
-Parses the PeopleSoft public class search results HTML into a list of
-full section records, deduplicated (the raw HTML contains each section's
-markup multiple times because of nested <table> elements - not a data
-issue, just how nested outerHTML works).
-
-Test offline:
-    python parser.py results_table.html
-"""
-
 import re
 import sys
 from bs4 import BeautifulSoup
 
 CLASS_NBR_RE = re.compile(r"^win0divMTG_CLASS_NBR\$(\d+)$")
 
-# PeopleSoft's ICAJAX=1 responses wrap the real page content as escaped text
-# inside a CDATA block: <FIELD id='win0divPAGECONTAINER'><![CDATA[ ...actual
-# HTML... ]]></FIELD>. Python's html.parser has no defined behavior for CDATA
-# sections (not valid HTML syntax), so asking it to parse straight through
-# one is undefined/inconsistent - it happened to recover correctly once and
-# silently failed the next time. Pulling the real HTML out as plain text
-# first, before handing it to BeautifulSoup, removes that ambiguity entirely.
+# PeopleSoft's responses wrap the real page content as escaped text
+# inside a CDATA block: <FIELD id='win0divPAGECONTAINER'><![CDATA[ ...actual HTML... ]]></FIELD>
 PAGECONTAINER_CDATA_RE = re.compile(
     r"<FIELD id='win0divPAGECONTAINER'><!\[CDATA\[(.*?)\]\]></FIELD>",
     re.DOTALL,
@@ -30,7 +15,6 @@ PAGECONTAINER_CDATA_RE = re.compile(
 def _unwrap_cdata(html: str) -> str:
     m = PAGECONTAINER_CDATA_RE.search(html)
     return m.group(1) if m else html  # fall back to raw input if not wrapped
-    # (e.g. a plain, non-AJAX HTML page - keeps this working either way)
 
 
 def _text(soup, id_, sep=" "):
@@ -52,7 +36,7 @@ def parse_sections(html: str) -> list[dict]:
         class_nbr_a = div.find("a")
         class_nbr = class_nbr_a.get_text(strip=True) if class_nbr_a else None
         if not class_nbr or class_nbr in seen_class_nbrs:
-            continue  # dedup - nested tables repeat the same section
+            continue  #ignore duplicates
 
         name_div = soup.find(id=f"win0divMTG_CLASSNAME${idx}")
         if name_div is None:
