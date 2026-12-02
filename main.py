@@ -1,15 +1,4 @@
-"""
-Now targeting the real iframe ("TargetContent") with real field IDs found
-from inspect_page.py's output. Screenshots after every step so if
-something breaks, we can see exactly where.
-
-Run:
-    python discover2.py
-
-Then send me:
-  - the numbered screenshots (at least whichever one looks wrong)
-  - results_table.html (the final results table, if it got that far)
-"""
+#OLD VERSION. DONT USE
 
 from playwright.sync_api import sync_playwright
 
@@ -18,10 +7,10 @@ START_URL = (
     "SA_LEARNER_SERVICES.CLASS_SEARCH.GBL"
 )
 
-INSTITUTION_VALUE = "UMNTC"   # Twin Cities/Rochester, from the <option value="">
+INSTITUTION_VALUE = "UMNTC" 
 SUBJECT = "PHYS"
 COURSE_NUMBER = "1301W"
-TERM_MATCH_TEXT = "Fall 2026"  # substring we'll search for among the Term <option> texts
+TERM_MATCH_TEXT = "Fall 2026" 
 
 step = 0
 
@@ -83,24 +72,21 @@ def main():
 
         shot(page, "after_term")
 
-        # --- Subject ---
+        #subject
         print("Filling Subject = PHYS...")
         subject_box = frame.locator('input[id^="SSR_CLSRCH_WRK_SUBJECT"]')
         subject_box.fill(SUBJECT)
         shot(page, "after_subject")
 
-        # NOTE: leaving the course-number match type on its default ("begins
-        # with") rather than forcing "is exactly" - confirmed working and
-        # it's one less thing that can break.
 
-        # --- Course Number ---
+        #course number
         print(f"Filling Course Number = {COURSE_NUMBER}...")
         course_box = frame.locator('input[id^="SSR_CLSRCH_WRK_CATALOG_NBR"]')
         course_box.fill(COURSE_NUMBER)
         shot(page, "after_course_number")
 
-        # --- Search button ---
-        print("Looking for the Search button...")
+        #search button
+        print("Looking for Search button...")
         search_btn = frame.get_by_role("button", name="Search")
         if search_btn.count() == 0:
             print("!! No button found with role=button name=Search. "
@@ -114,11 +100,7 @@ def main():
             page.wait_for_timeout(1500)
             shot(page, "after_search_click")
 
-            # --- Possible "over N classes" confirmation ---
-            # This shows up in a SEPARATE nested popup iframe (name like
-            # "ptModFrame_0"), not inside TargetContent, and it points at a
-            # different subdomain (cs.myu.umn.edu). It only appears for
-            # broad searches, so poll briefly for it rather than assuming.
+            # possible "over N classes" confirmation
             modal_frame = None
             for _ in range(10):  # poll up to ~5s
                 for fr in page.frames:

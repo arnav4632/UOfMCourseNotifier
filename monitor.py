@@ -1,24 +1,9 @@
 """
-Full pipeline, raw-requests version (no browser needed): scrapes UMN's
-public class search via the 4-request chain we reverse-engineered
-(bootstrap GET -> form GET -> search POST -> OK-click POST), parses
-results, diffs against the last known state, and posts any changes (new
-sections, removed sections, or any field changing - status, room, time,
-instructor) to a Discord webhook.
-
 Env vars:
-    DISCORD_WEBHOOK_URL   (required)  - the webhook URL to post to
+    DISCORD_WEBHOOK_URL   - the webhook URL to post to
     STATE_FILE            (optional)  - defaults to state.json
 
 To monitor a different course, change SUBJECT/COURSE_NUMBER below.
-
-IMPORTANT: TERM_VALUE is a hardcoded PeopleSoft term code (1269 = Fall
-2026), NOT auto-detected. This is the one thing you MUST update by hand
-each semester, since skipping the Term dropdown entirely is what makes
-this fast. If results start looking stale/empty, this is the first thing
-to check. Find the new code the same way we found this one: intercept a
-real search in Burp/browser devtools and read
-CLASS_SRCH_WRK2_STRM$35$=<value> from the POST body.
 """
 
 import json
@@ -36,11 +21,15 @@ START_URL = (
     "https://www.myu.umn.edu/psp/psprd/EMPLOYEE/CAMP/c/"
     "SA_LEARNER_SERVICES.CLASS_SEARCH.GBL"
 )
-INSTITUTION_VALUE = "UMNTC"      # Twin Cities/Rochester
+INSTITUTION_VALUE = "UMNTC"      #Twin Cities/Rochester
 SUBJECT = "PHYS"
 COURSE_NUMBER = "1302W"
-TERM_VALUE = "1273"              # Spring 2027 - SEE WARNING ABOVE, update each semester
-# ------------------------------------------------------------------------
+TERM_VALUE = "1273" #CHANGE AS NEEDED
+# e.g. CYYS, 1273
+# C = the century (21st century)
+# YY = the calendar year in which the term ends (2027)
+# S = the specific semester identifier (3 for Spring, 5 for Summer, 9 for Fall)
+
 
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state.json"))
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
@@ -54,13 +43,7 @@ HEADERS = {
 
 
 def _extract_hidden_field(html: str, name: str) -> str | None:
-    # Direct regex on raw text rather than routing through BeautifulSoup:
-    # PeopleSoft's ICAJAX responses wrap hidden fields inside a CDATA block
-    # (<FIELD id='win0divPSHIDDENFIELDS'><![CDATA[<input .../>]]></FIELD>),
-    # and html.parser's undefined/inconsistent behavior on CDATA sections is
-    # exactly what caused the intermittent 0-sections bug in parser.py. These
-    # are always simple flat `name='X' value='Y'` pairs, so a direct regex
-    # avoids that ambiguity entirely rather than depending on parser recovery.
+    #direct regex on raw text. dont ask how it works. took like a million years to write :[
     m = re.search(rf"name=['\"]{re.escape(name)}['\"][^>]*value=['\"]([^'\"]*)['\"]", html)
     return m.group(1) if m else None
 
@@ -74,9 +57,7 @@ def _find_iframe_src(html: str, iframe_name: str) -> str | None:
 
 
 def _build_search_form(ic_state_num: str, ic_sid: str, ic_action: str) -> dict:
-    """The full PeopleSoft form payload. Same shape whether we're clicking
-    Search or clicking OK on the confirmation - only ICStateNum, ICSID, and
-    ICAction change between the two."""
+    #The full PeopleSoft form payload
     return {
         "ICAJAX": "1",
         "ICNAVTYPEDROPDOWN": "0",
@@ -103,7 +84,7 @@ def _build_search_form(ic_state_num: str, ic_sid: str, ic_action: str) -> dict:
         "ICSkipPending": "0",
         "ICAutoSave": "0",
         "ICResubmit": "0",
-        "ICSID": ic_sid,
+        "ICSID": ic_sid, #important
         "ICActionPrompt": "false",
         "EnableSmartPrompt": "0",
         "EnableSmartSelect": "0",
@@ -149,8 +130,7 @@ def _build_search_form(ic_state_num: str, ic_sid: str, ic_action: str) -> dict:
     }
 
 
-def scrape() -> str:
-    """Runs the 4-request chain and returns the final results page HTML."""
+def scrape() -> str:    #Runs the 4-request chain and returns the final results page HTML.
     session = requests.Session()
     session.headers.update(HEADERS)
 
@@ -187,14 +167,13 @@ def scrape() -> str:
         Path("debug_3_search.html").write_text(resp3.text, encoding="utf-8")
 
     if "win0divMTG_CLASS_NBR$" in resp3.text:
-        return resp3.text  # no confirmation dialog this time - done
+        return resp3.text  #no confirmation dialog this time, then done
 
     is_warning = "#ICSave" in resp3.text and "PSPUSHBUTTONTBOK" in resp3.text
     if not is_warning:
         raise RuntimeError(
             "Search response was neither results nor the expected warning page. "
-            "UMN may have changed something - run with DEBUG=1 and inspect "
-            "debug_3_search.html."
+            "run w/ DEBUG=1 and inspect debug_3_search.html."
         )
 
     new_state_num = _extract_hidden_field(resp3.text, "ICStateNum")
@@ -209,8 +188,7 @@ def scrape() -> str:
 
     if "win0divMTG_CLASS_NBR$" not in resp4.text:
         raise RuntimeError(
-            "Still no results table after clicking OK. Run with DEBUG=1 and "
-            "inspect debug_4_after_ok.html."
+            "Still no results table after clicking OK. Run with DEBUG=1 and inspect debug_4_after_ok.html."
         )
 
     return resp4.text
@@ -229,7 +207,7 @@ def save_state(sections: list[dict]) -> None:
 
 FIELDS_TO_COMPARE = ["section_number", "component", "days_times", "room", "instructor", "meeting_dates", "status"]
 
-# Only these trigger @everyone; other changes still get posted, just quietly.
+#these trigger an @everyone mention
 PRIORITY_COMPONENT = "LEC"
 PRIORITY_NUMBERS= ["100","200","300"]
 
@@ -290,14 +268,14 @@ def send_discord(lines: list[tuple[str, bool]]) -> None:
         header = f"**{ping}{SUBJECT} {COURSE_NUMBER} — section changes detected:**\n"
         message = header + "\n".join(text for text, _ in lines)
     else:
-        message = f"✅ {SUBJECT} {COURSE_NUMBER} monitor ran, no changes since last poll."
+        message = f"{SUBJECT} {COURSE_NUMBER} monitor ran, no changes since last poll."
 
     if not DISCORD_WEBHOOK_URL:
         print("DISCORD_WEBHOOK_URL not set - skipping notification. Message would have been:")
         print(message)
         return
 
-    # Discord's hard limit is 2000 chars per message; split if needed.
+    #discord limits ot 2000 chars per message
     chunks = []
     while message:
         if len(message) <= 2000:
@@ -329,19 +307,13 @@ def main():
 
     old_state = load_state()
 
-    # Sanity guard: 0 sections when we previously had some is almost
-    # certainly a scrape glitch (rate limiting, a transient error page that
-    # still happened to contain "SSR_CLSRCH_MTG1" in its column headers,
-    # etc.) rather than every section of the course actually vanishing.
-    # Treating it as real would both spam false "REMOVED" alerts for
-    # everything and wipe state.json, making every future run think
-    # everything is "NEW" again. So: don't trust it, don't save it.
+
     if not all_sections and old_state:
         Path("debug_zero_sections.html").write_text(html, encoding="utf-8")
         warning = (
             f"⚠️ {SUBJECT} {COURSE_NUMBER} monitor got **0 sections** this run "
-            f"but had {len(old_state)} previously known - this looks like a "
-            f"scrape glitch, not real data. Skipping this update (state.json "
+            f"but had {len(old_state)} previously known - this looks like an"
+            f"error, rather than real data. Skipping this update (state.json "
             f"left untouched); will try again next scheduled run. "
             f"(raw response saved to debug_zero_sections.html)"
         )

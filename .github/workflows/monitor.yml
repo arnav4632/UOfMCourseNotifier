@@ -3,15 +3,12 @@ name: PHYS 1301W Section Monitor
 on:
   schedule:
     - cron: "22 * * * *"
-  workflow_dispatch: {}  # lets you trigger a manual run from the Actions tab
+  workflow_dispatch: {}  # allows manual run from the Actions tab
 
-# Needed so the job can commit the updated state.json back to the repo
 permissions:
   contents: write
 
-# Prevent overlapping runs (e.g. a manual trigger landing close to the
-# scheduled one) from both trying to commit state.json at once - queue them
-# instead of running in parallel.
+#prevent overlapping runs from both trying to commit state.json at once
 concurrency:
   group: monitor-state
   cancel-in-progress: false
@@ -27,8 +24,6 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      # No browser needed anymore - raw HTTP requests only, so this whole
-      # job should run in well under 10 seconds now instead of 30-60s.
       - name: Install dependencies
         run: pip install -r requirements.txt
 

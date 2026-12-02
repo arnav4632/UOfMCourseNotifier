@@ -417,7 +417,7 @@
     "room": "Vincent Hall 301",
     "instructor": "Ken Heller",
     "meeting_dates": "01/19/2027 - 05/03/2027",
-    "status": "Open"
+    "status": "Closed"
   },
   "59291": {
     "class_nbr": "59291",
@@ -497,7 +497,7 @@
     "room": "Vincent Hall 209",
     "instructor": "Shaul Hanany",
     "meeting_dates": "01/19/2027 - 05/03/2027",
-    "status": "Open"
+    "status": "Closed"
   },
   "59179": {
     "class_nbr": "59179",
@@ -1017,7 +1017,7 @@
     "room": "Tate Hall B26",
     "instructor": "Ken Heller",
     "meeting_dates": "01/19/2027 - 05/03/2027",
-    "status": "Open"
+    "status": "Closed"
   },
   "59292": {
     "class_nbr": "59292",
@@ -1097,7 +1097,7 @@
     "room": "Tate Hall B23",
     "instructor": "Shaul Hanany",
     "meeting_dates": "01/19/2027 - 05/03/2027",
-    "status": "Open"
+    "status": "Closed"
   },
   "59180": {
     "class_nbr": "59180",
