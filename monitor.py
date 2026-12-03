@@ -208,14 +208,14 @@ def save_state(sections: list[dict]) -> None:
 FIELDS_TO_COMPARE = ["section_number", "component", "days_times", "room", "instructor", "meeting_dates", "status"]
 
 #these trigger an @everyone mention
-PRIORITY_COMPONENT = "LEC"
-PRIORITY_NUMBERS= ["100","200","300"]
+PRIORITY_COMPONENTS = ["LAB", "DIS"]
+PRIORITY_PREFIXES = ["1", "2", "3"]
 
 
 def _is_priority(section: dict) -> bool:
     return (
-        section["component"].upper() == PRIORITY_COMPONENT.upper()
-        and section["section_number"] in PRIORITY_NUMBERS
+        section["component"].upper() in PRIORITY_COMPONENTS
+        and str(section["section_number"]).startswith(tuple(PRIORITY_PREFIXES))
     )
 
 
@@ -234,7 +234,7 @@ def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]
             f"🟢 **NEW** section {s['section_number']}-{s['component']} "
             f"(class {nbr}) — status **{s['status']}** — {s['days_times']} — "
             f"{s['room']} — {s['instructor']}",
-            True, #also ping if new sections are added
+            True, #always ping if new sections are added
         ))
 
     for nbr in removed:
