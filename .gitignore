@@ -1,2 +1,4 @@
-state.json
 run.sh
+state.json
+monitor.log
+debug_*.html
