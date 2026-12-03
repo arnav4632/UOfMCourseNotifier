@@ -234,7 +234,7 @@ def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]
             f"🟢 **NEW** section {s['section_number']}-{s['component']} "
             f"(class {nbr}) — status **{s['status']}** — {s['days_times']} — "
             f"{s['room']} — {s['instructor']}",
-            _is_priority(s),
+            True, #also ping if new sections are added
         ))
 
     for nbr in removed:
