@@ -4,6 +4,13 @@ Env vars:
     STATE_FILE            (optional)  - defaults to state.json
 
 To monitor a different course, change SUBJECT/COURSE_NUMBER below.
+
+Sources: UMN class search (PeopleSoft) + Schedule Builder (which sometimes
+updates first). A section counts as open if EITHER source says so.
+
+ ats everyone when one of these changes:
+  - a section is added
+  - a priority section becomes open
 """
 
 import json
@@ -30,6 +37,11 @@ TERM_VALUE = "1273" #CHANGE AS NEEDED
 # YY = the calendar year in which the term ends (2027)
 # S = the specific semester identifier (3 for Spring, 5 for Summer, 9 for Fall)
 
+# Schedule Builder page for the same course/term. CHANGE WITH THE TERM.
+SB_PAGE_URL = "https://schedulebuilder.umn.edu/explore/2027Spring/PHYS/1302W/"
+SB_API = "https://schedulebuilder.umn.edu/api.php"
+SB_CHUNK_SIZE = 50  # class numbers per type=sections request
+
 
 STATE_FILE = Path(os.environ.get("STATE_FILE", "state.json"))
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
@@ -41,7 +53,15 @@ HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
+SB_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "X-Requested-With": "XMLHttpRequest",
+}
 
+
+#PeopleSoft class search
 def _extract_hidden_field(html: str, name: str) -> str | None:
     #direct regex on raw text. dont ask how it works. took like a million years to write :[
     m = re.search(rf"name=['\"]{re.escape(name)}['\"][^>]*value=['\"]([^'\"]*)['\"]", html)
@@ -57,7 +77,7 @@ def _find_iframe_src(html: str, iframe_name: str) -> str | None:
 
 
 def _build_search_form(ic_state_num: str, ic_sid: str, ic_action: str) -> dict:
-    #The full PeopleSoft form payload
+    #full PeopleSoft form payload
     return {
         "ICAJAX": "1",
         "ICNAVTYPEDROPDOWN": "0",
@@ -130,7 +150,7 @@ def _build_search_form(ic_state_num: str, ic_sid: str, ic_action: str) -> dict:
     }
 
 
-def scrape() -> str:    #Runs the 4-request chain and returns the final results page HTML.
+def scrape() -> str:    #runs the 4 requests and returns the final results page HTML
     session = requests.Session()
     session.headers.update(HEADERS)
 
@@ -167,7 +187,7 @@ def scrape() -> str:    #Runs the 4-request chain and returns the final results 
         Path("debug_3_search.html").write_text(resp3.text, encoding="utf-8")
 
     if "win0divMTG_CLASS_NBR$" in resp3.text:
-        return resp3.text  #no confirmation dialog this time, then done
+        return resp3.text  #if confirmation dialog, then done
 
     is_warning = "#ICSave" in resp3.text and "PSPUSHBUTTONTBOK" in resp3.text
     if not is_warning:
@@ -194,6 +214,63 @@ def scrape() -> str:    #Runs the 4-request chain and returns the final results 
     return resp4.text
 
 
+# SCHEDULE BUILDER searcj
+def _sb_normalize(s: dict) -> dict:
+    #convert one Schedule Builder section to the same dict shape parse_sections() makes
+    meetings = s.get("meetings") or []
+    instructors = sorted({
+        i["label_name"] for m in meetings for i in m.get("instructors", [])
+    })
+    return {
+        "class_nbr": str(s["id"]),
+        "section_number": str(s["section_number"]),
+        "component": s["component_short"],
+        "days_times": " / ".join(
+            f'{m["pattern"]} {m["start_time_string"]}-{m["end_time_string"]}'
+            for m in meetings
+        ) or None,
+        "room": " / ".join(m["room"]["description"] for m in meetings) or None,
+        "instructor": " / ".join(instructors) or None,
+        "meeting_dates": " / ".join(
+            f'{m["start_date_string"]} - {m["end_date_string"]}' for m in meetings
+        ) or None,
+        "status": s["status_string"],
+        "src": "sb",
+    }
+
+
+def fetch_sb_sections() -> list[dict]:
+    session = requests.Session()
+    session.headers.update(SB_HEADERS)
+    session.headers["Referer"] = SB_PAGE_URL
+    session.get(SB_PAGE_URL, timeout=30)  #picks up the SB2 cookie if it's required
+
+    base = {"institution": INSTITUTION_VALUE, "campus": INSTITUTION_VALUE, "term": TERM_VALUE}
+
+    r = session.get(
+        SB_API,
+        params={**base, "type": "course", "subject": SUBJECT, "catalog_nbr": COURSE_NUMBER},
+        timeout=30,
+    )
+    r.raise_for_status()
+    nbrs = r.json().get("sections") or []
+    if not nbrs:
+        raise RuntimeError("Schedule Builder course response had no sections list")
+
+    out = []
+    for i in range(0, len(nbrs), SB_CHUNK_SIZE):
+        chunk = nbrs[i:i + SB_CHUNK_SIZE]
+        r = session.get(
+            SB_API,
+            params={**base, "type": "sections", "class_nbrs": ",".join(map(str, chunk))},
+            timeout=30,
+        )
+        r.raise_for_status()
+        out += [_sb_normalize(x) for x in r.json() if not x.get("canceled")]
+    return out
+
+
+# state/diff
 def load_state() -> dict:
     if STATE_FILE.exists():
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -207,7 +284,7 @@ def save_state(sections: list[dict]) -> None:
 
 FIELDS_TO_COMPARE = ["section_number", "component", "days_times", "room", "instructor", "meeting_dates", "status"]
 
-#these trigger an @everyone mention
+#priority sections: these ping when become open
 PRIORITY_COMPONENTS = ["LAB", "DIS"]
 PRIORITY_PREFIXES = ["1", "2", "3"]
 
@@ -219,8 +296,35 @@ def _is_priority(section: dict) -> bool:
     )
 
 
+def _is_open(section: dict) -> bool:
+    return str(section.get("status") or "").strip().lower() == "open"
+
+
+def merge_sources(cs: list[dict], sb: list[dict]) -> list[dict]:
+    #Combine cs and sb
+    #Each r.ecord keeps what each site said (cs_status & sb_status). merged status is open if either source says so
+    merged = {}
+    for s in cs:
+        merged[s["class_nbr"]] = {**s, "cs_status": s["status"], "sb_status": None}
+    for s in sb:
+        n = s["class_nbr"]
+        if n not in merged:
+            merged[n] = {**s, "cs_status": None, "sb_status": s["status"]}
+        else:
+            merged[n]["sb_status"] = s["status"]
+            if _is_open(s) and not _is_open(merged[n]):
+                merged[n]["status"] = "Open"
+    return list(merged.values())
+
+
+def _sources(s: dict) -> str:
+    cs = s.get("cs_status") or "not listed"
+    sb = s.get("sb_status") or "not listed"
+    return f"class search: {cs} · Schedule Builder: {sb}"
+
+
 def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]:
-    """Returns a list of (human-readable line, is_priority) tuples."""
+    #Returns a list of (readable line, should_ping) tuples
     lines = []
     new_by_nbr = {s["class_nbr"]: s for s in new_sections}
 
@@ -233,7 +337,7 @@ def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]
         lines.append((
             f"🟢 **NEW** section {s['section_number']}-{s['component']} "
             f"(class {nbr}) — status **{s['status']}** — {s['days_times']} — "
-            f"{s['room']} — {s['instructor']}",
+            f"{s['room']} — {s['instructor']} ({_sources(s)})",
             True, #always ping if new sections are added
         ))
 
@@ -242,20 +346,27 @@ def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]
         lines.append((
             f"🔴 **REMOVED** section {s['section_number']}-{s['component']} "
             f"(class {nbr}) — last known status was {s['status']}",
-            _is_priority(s),
+            False,
         ))
 
     for nbr in common:
         old_s, new_s = old[nbr], new_by_nbr[nbr]
-        changed_fields = [f for f in FIELDS_TO_COMPARE if old_s.get(f) != new_s.get(f)]
+        #the two sites format times/rooms differently, so if either record came from sb just  compare status
+        fields = (["status"] if "sb" in (old_s.get("src"), new_s.get("src"))
+                  else FIELDS_TO_COMPARE)
+        changed_fields = [f for f in fields if old_s.get(f) != new_s.get(f)]
         if changed_fields:
             parts = ", ".join(
                 f"{f} `{old_s.get(f)}` → `{new_s.get(f)}`" for f in changed_fields
             )
+            if "status" in changed_fields:
+                parts += f" ({_sources(new_s)})"
+            #ping only when a priority section *becomes* open
+            just_opened = _is_priority(new_s) and _is_open(new_s) and not _is_open(old_s)
             lines.append((
                 f"🔄 Section {new_s['section_number']}-{new_s['component']} "
                 f"(class {nbr}): {parts}",
-                _is_priority(new_s),
+                just_opened,
             ))
 
     return lines
@@ -264,9 +375,9 @@ def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]
 def send_discord(lines: list[tuple[str, bool]]) -> None:
     if not lines:
         return
-    has_priority = any(is_priority for _, is_priority in lines)
-    ping = "@everyone " if has_priority else ""
-    header = f"**{ping}{SUBJECT} {COURSE_NUMBER} — section changes detected:**\n"
+    has_ping = any(should_ping for _, should_ping in lines)
+    ping = "@everyone " if has_ping else ""
+    header = f"**{ping}{SUBJECT} {COURSE_NUMBER} — update:**\n"
     message = header + "\n".join(text for text, _ in lines)
 
 
@@ -312,7 +423,7 @@ def main():
         Path("debug_zero_sections.html").write_text(html, encoding="utf-8")
         warning = (
             f"⚠️ {SUBJECT} {COURSE_NUMBER} monitor got **0 sections** this run "
-            f"but had {len(old_state)} previously known - this looks like an"
+            f"but had {len(old_state)} previously known - this looks like an "
             f"error, rather than real data. Skipping this update (state.json "
             f"left untouched); will try again next scheduled run. "
             f"(raw response saved to debug_zero_sections.html)"
@@ -324,12 +435,26 @@ def main():
             print("(DISCORD_WEBHOOK_URL not set, printed above instead)")
         return
 
+    try:
+        sb_sections = fetch_sb_sections()
+        print(f"Schedule Builder returned {len(sb_sections)} sections.")
+    except Exception as e:
+        print(f"Schedule Builder fetch failed: {e}")
+        #carry over SB-only sections we already knew about so a failed fetch doesn't look like removals, and re-adds next run
+        cs_nbrs = {s["class_nbr"] for s in all_sections}
+        sb_sections = [
+            s for s in old_state.values()
+            if s.get("src") == "sb" and s["class_nbr"] not in cs_nbrs
+        ]
+
+    all_sections = merge_sources(all_sections, sb_sections)
+
     changes = diff_sections(old_state, all_sections)
 
     if changes:
         print(f"{len(changes)} change(s) detected:")
-        for text, is_priority in changes:
-            marker = " [PRIORITY]" if is_priority else ""
+        for text, should_ping in changes:
+            marker = " [PING]" if should_ping else ""
             print(f"  {text}{marker}")
     else:
         print("No changes since last poll.")
