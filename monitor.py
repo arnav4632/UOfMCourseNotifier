@@ -262,13 +262,13 @@ def diff_sections(old: dict, new_sections: list[dict]) -> list[tuple[str, bool]]
 
 
 def send_discord(lines: list[tuple[str, bool]]) -> None:
-    if lines:
-        has_priority = any(is_priority for _, is_priority in lines)
-        ping = "@everyone " if has_priority else ""
-        header = f"**{ping}{SUBJECT} {COURSE_NUMBER} — section changes detected:**\n"
-        message = header + "\n".join(text for text, _ in lines)
-    else:
-        message = f"{SUBJECT} {COURSE_NUMBER} monitor ran, no changes since last poll."
+    if not lines:
+        return
+    has_priority = any(is_priority for _, is_priority in lines)
+    ping = "@everyone " if has_priority else ""
+    header = f"**{ping}{SUBJECT} {COURSE_NUMBER} — section changes detected:**\n"
+    message = header + "\n".join(text for text, _ in lines)
+
 
     if not DISCORD_WEBHOOK_URL:
         print("DISCORD_WEBHOOK_URL not set - skipping notification. Message would have been:")
